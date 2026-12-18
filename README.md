@@ -7,8 +7,9 @@ themselves: no entity IDs to look up or replace.
 
 - **Card** (`custom:werewolf-pdu-card`): outlets with the names you typed on the PDU, green when on /
   blue when off / red on a relay fault (like the lights on the front), live watts, lock badge and the
-  total load bar. Tap an outlet to switch it, hold for details. Full or compact layout, pick which
-  outlets to show, all from the visual card editor.
+  total load bar. Tap an outlet to switch it, hold for details, tap the pencil to rename it (saved on
+  the PDU, so its own page shows the name too). Full or compact layout, pick which outlets to
+  show, all from the visual card editor.
 - **Dashboard** (`strategy: type: custom:werewolf-pdu`): a full page for every Werewolf PDU in the
   house: the card, a load gauge, totals, power history, daily energy per outlet, All on/off,
   watchdog and restart buttons. New PDUs appear automatically. Click **Take control** (three dots,
