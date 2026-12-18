@@ -11,7 +11,7 @@
  *
  * No build step: one plain JS module. MIT licence.
  */
-const WW_VERSION = "0.1.2";
+const WW_VERSION = "0.1.3";
 const WW_RATING_A = 8;          // board rating (keep in sync with BOARD_RATING_A in the firmware)
 const WW_WARN_A = 6.4;          // "high load" alert level
 const WW_OUTLETS = [1, 2, 3, 4, 5, 6];
@@ -63,6 +63,17 @@ function wwEntities(hass, deviceId) {
   return o;
 }
 const wwState = (hass, id) => (id && hass.states[id] ? hass.states[id].state : undefined);
+// Outlet label: the name typed on the PDU wins; else a name the user gave the outlet switch in
+// Home Assistant (entity settings); else "Outlet N". Returns { label, custom }.
+function wwLabel(hass, o, n) {
+  const dflt = `Outlet ${n}`;
+  const nm = (wwState(hass, o.name) || "").trim();
+  if (nm && nm !== "unknown" && nm !== "unavailable") return { label: nm, custom: true };
+  const e = o.sw && hass.entities ? hass.entities[o.sw] : null;
+  const ha = e && e.name ? String(e.name).trim() : "";
+  if (ha && ha.toLowerCase() !== dflt.toLowerCase()) return { label: ha, custom: true };
+  return { label: dflt, custom: false };
+}
 const wwNum = (hass, id) => { const v = parseFloat(wwState(hass, id)); return isNaN(v) ? null : v; };
 const wwEsc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function wwMoreInfo(el, entityId) {
@@ -93,7 +104,10 @@ class WerewolfPduCard extends HTMLElement {
     }
     const sig = (dev ? dev.id + (dev.name_by_user || dev.name || "") : "none") + "|" + this._watched().map((id) => {
       const st = hass.states[id]; return st ? st.state : "-";
-    }).join("|");
+    }).join("|") + "|" + (this._E ? WW_OUTLETS.map((n) => {   // HA-side renames of the outlet switches
+      const e = hass.entities && this._E.outlets[n].sw ? hass.entities[this._E.outlets[n].sw] : null;
+      return e && e.name ? e.name : "";
+    }).join("|") : "");
     if (sig === this._sig) return;
     this._sig = sig;
     this._render();
@@ -136,14 +150,13 @@ class WerewolfPduCard extends HTMLElement {
       const st = wwState(h, o.sw);
       const unavailable = !st || st === "unavailable" || st === "unknown";
       const on = st === "on", fault = wwState(h, o.fault) === "on", locked = wwState(h, o.lock) === "on";
-      const nm = (wwState(h, o.name) || "").trim();
-      const label = nm && nm !== "unknown" && nm !== "unavailable" ? nm : `Outlet ${n}`;
+      const { label, custom } = wwLabel(h, o, n);
       const p = wwNum(h, o.power);
       const cls = unavailable ? "na" : fault ? "fault" : on ? "on" : "off";
       tiles += `<button class="tile ${cls}" data-n="${n}" title="${wwEsc(label)}: tap to switch, hold for details">
           <span class="led"></span>
           <span class="tx"><span class="nm">${locked ? `<ha-icon class="lk" icon="mdi:lock"></ha-icon>` : ""}${wwEsc(label)}</span>
-            ${compact ? "" : `<span class="sub">${nm ? `Outlet ${n} · ` : ""}${unavailable ? "unavailable" : fault ? "relay fault" : on ? "on" : "off"}${locked ? " · locked" : ""}</span>`}</span>
+            ${compact ? "" : `<span class="sub">${custom ? `Outlet ${n} · ` : ""}${unavailable ? "unavailable" : fault ? "relay fault" : on ? "on" : "off"}${locked ? " · locked" : ""}</span>`}</span>
           ${c.show_power ? `<span class="w">${p === null ? "–" : p.toFixed(p >= 100 ? 0 : 1)}<small> W</small></span>` : ""}
         </button>`;
     }
@@ -151,8 +164,7 @@ class WerewolfPduCard extends HTMLElement {
     if (c.show_restart) {
       for (const n of c.outlets) {
         const o = E.outlets[n]; if (!o.restart) continue;
-        const nm = (wwState(h, o.name) || "").trim();
-        const label = nm && nm !== "unknown" && nm !== "unavailable" ? nm : `Outlet ${n}`;
+        const { label } = wwLabel(h, o, n);
         restarts += `<button class="rb" data-r="${n}"><ha-icon icon="mdi:restart"></ha-icon>${wwEsc(label)}</button>`;
       }
       restarts = restarts ? `<details class="rs" ${this._rsOpen ? "open" : ""}><summary>Restart an outlet (power-cycle)</summary>
@@ -287,8 +299,8 @@ class WerewolfPduDashboardStrategy extends HTMLElement {
       const E = wwEntities(hass, dev.id);
       const name = dev.name_by_user || dev.name || "Werewolf PDU";
       const outlets = WW_OUTLETS.map((n) => E.outlets[n]);
-      const power = outlets.map((o, i) => o.power && { entity: o.power, name: `Outlet ${i + 1}` }).filter(Boolean);
-      const energy = outlets.map((o, i) => o.energy && { entity: o.energy, name: `Outlet ${i + 1}` }).filter(Boolean);
+      const power = outlets.map((o, i) => o.power && { entity: o.power, name: wwLabel(hass, o, i + 1).label }).filter(Boolean);
+      const energy = outlets.map((o, i) => o.energy && { entity: o.energy, name: wwLabel(hass, o, i + 1).label }).filter(Boolean);
       const controls = [
         E.allOn && { entity: E.allOn, name: "All outlets on" },
         E.allOff && { entity: E.allOff, name: "All outlets off" },
