@@ -11,7 +11,7 @@
  *
  * No build step: one plain JS module. MIT licence.
  */
-const WW_VERSION = "0.1.3";
+const WW_VERSION = "0.1.4";
 const WW_RATING_A = 8;          // board rating (keep in sync with BOARD_RATING_A in the firmware)
 const WW_WARN_A = 6.4;          // "high load" alert level
 const WW_OUTLETS = [1, 2, 3, 4, 5, 6];
@@ -88,7 +88,7 @@ class WerewolfPduCard extends HTMLElement {
     return d ? { device_id: d.id } : {};
   }
   setConfig(config) {
-    this._config = Object.assign({ layout: "full", show_load: true, show_power: true, show_restart: false, outlets: WW_OUTLETS }, config || {});
+    this._config = Object.assign({ layout: "full", show_load: true, show_power: true, show_restart: false, show_rename: true, outlets: WW_OUTLETS }, config || {});
     this._config.outlets = (this._config.outlets || WW_OUTLETS).map((x) => parseInt(x, 10)).filter((x) => WW_OUTLETS.includes(x));
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this._sig = null; this._entsFor = null;          // config changed: force a fresh lookup + redraw
@@ -109,6 +109,7 @@ class WerewolfPduCard extends HTMLElement {
       return e && e.name ? e.name : "";
     }).join("|") : "");
     if (sig === this._sig) return;
+    if (this._editing) return;                       // typing a new name: redraw when done
     this._sig = sig;
     this._render();
   }
@@ -152,10 +153,20 @@ class WerewolfPduCard extends HTMLElement {
       const on = st === "on", fault = wwState(h, o.fault) === "on", locked = wwState(h, o.lock) === "on";
       const { label, custom } = wwLabel(h, o, n);
       const p = wwNum(h, o.power);
+      if (this._editing === n) {
+        const cur = (wwState(h, o.name) || "").trim();
+        const val = cur && cur !== "unknown" && cur !== "unavailable" ? cur : (custom ? label : "");
+        tiles += `<div class="tile editing" data-n="${n}">
+            <input class="ein" maxlength="24" value="${wwEsc(val)}" placeholder="Outlet ${n}" aria-label="Name for outlet ${n}">
+            <button class="eb ok" title="Save to the PDU"><ha-icon icon="mdi:check"></ha-icon></button>
+            <button class="eb no" title="Cancel"><ha-icon icon="mdi:close"></ha-icon></button></div>`;
+        continue;
+      }
+      const canRename = c.show_rename && !compact && o.name && !unavailable;
       const cls = unavailable ? "na" : fault ? "fault" : on ? "on" : "off";
       tiles += `<button class="tile ${cls}" data-n="${n}" title="${wwEsc(label)}: tap to switch, hold for details">
           <span class="led"></span>
-          <span class="tx"><span class="nm">${locked ? `<ha-icon class="lk" icon="mdi:lock"></ha-icon>` : ""}${wwEsc(label)}</span>
+          <span class="tx"><span class="nm">${locked ? `<ha-icon class="lk" icon="mdi:lock"></ha-icon>` : ""}${wwEsc(label)}${canRename ? `<span class="ed" title="Rename (saved on the PDU)"><ha-icon icon="mdi:pencil"></ha-icon></span>` : ""}</span>
             ${compact ? "" : `<span class="sub">${custom ? `Outlet ${n} · ` : ""}${unavailable ? "unavailable" : fault ? "relay fault" : on ? "on" : "off"}${locked ? " · locked" : ""}</span>`}</span>
           ${c.show_power ? `<span class="w">${p === null ? "–" : p.toFixed(p >= 100 ? 0 : 1)}<small> W</small></span>` : ""}
         </button>`;
@@ -190,15 +201,32 @@ class WerewolfPduCard extends HTMLElement {
       });
     });
 
-    this.shadowRoot.querySelectorAll(".tile").forEach((b) => {
+    const ed = this.shadowRoot.querySelector(".tile.editing");
+    if (ed) {
+      const n = +ed.dataset.n, o = E.outlets[n], inp = ed.querySelector(".ein");
+      const done = () => { this._editing = null; this._sig = null; this.hass = this._hass; };
+      const save = () => {
+        const v = inp.value.trim().slice(0, 24);
+        if (o.name) h.callService("text", "set_value", { entity_id: o.name, value: v });
+        done();
+      };
+      ed.querySelector(".ok").addEventListener("click", save);
+      ed.querySelector(".no").addEventListener("click", done);
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") save(); else if (ev.key === "Escape") done(); });
+      setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    }
+
+    this.shadowRoot.querySelectorAll(".tile:not(.editing)").forEach((b) => {
       const n = +b.dataset.n, o = E.outlets[n];
       let timer = null, held = false;
-      const start = () => { held = false; timer = setTimeout(() => { held = true; if (o.sw) wwMoreInfo(this, o.sw); }, 500); };
+      const onPencil = (ev) => !!(ev.target.closest && ev.target.closest(".ed"));
+      const start = (ev) => { if (onPencil(ev)) return; held = false; timer = setTimeout(() => { held = true; if (o.sw) wwMoreInfo(this, o.sw); }, 500); };
       const end = () => { clearTimeout(timer); };
       b.addEventListener("pointerdown", start);
       b.addEventListener("pointerup", end);
       b.addEventListener("pointerleave", end);
-      b.addEventListener("click", () => {
+      b.addEventListener("click", (ev) => {
+        if (onPencil(ev)) { this._editing = n; this._render(); return; }
         if (held || !o.sw) return;
         h.callService("switch", "toggle", { entity_id: o.sw });
       });
@@ -245,6 +273,14 @@ const WW_STYLE = `<style>
         border: 1px solid var(--divider-color, rgba(127,127,127,.25)); border-radius: 10px; padding: 7px 10px;
         background: transparent; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rb:hover { border-color: var(--primary-color); } .rb ha-icon { --mdc-icon-size: 16px; color: var(--secondary-text-color); }
+  .ed { display: inline-flex; margin-left: 4px; opacity: .45; cursor: pointer; vertical-align: -2px; }
+  .ed ha-icon { --mdc-icon-size: 14px; } .ed:hover { opacity: 1; color: var(--primary-color); }
+  .tile.editing { cursor: default; gap: 6px; padding: 7px 8px; border-color: var(--primary-color); }
+  .ein { flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px;
+         border: 1px solid var(--divider-color, rgba(127,127,127,.4)); background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+  .eb { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; cursor: pointer;
+        border: 1px solid var(--divider-color, rgba(127,127,127,.25)); border-radius: 8px; background: transparent; color: var(--primary-text-color); }
+  .eb.ok { color: var(--success-color, #43a047); } .eb ha-icon { --mdc-icon-size: 18px; }
   @keyframes ww-blink { 50% { opacity: .2; } }
 </style>`;
 
@@ -259,7 +295,7 @@ class WerewolfPduCardEditor extends HTMLElement {
       this._form.computeLabel = (s) => ({
         device_id: "PDU", title: "Title (empty = device name)", layout: "Layout",
         outlets: "Outlets to show", show_load: "Show total load bar", show_power: "Show watts per outlet",
-        show_restart: "Show restart buttons (collapsible)",
+        show_restart: "Show restart buttons (collapsible)", show_rename: "Allow renaming outlets (pencil icon, saved on the PDU)",
       }[s.name] || s.name);
       this._form.addEventListener("value-changed", (ev) => {
         const cfg = Object.assign({}, this._config, ev.detail.value);
@@ -279,8 +315,9 @@ class WerewolfPduCardEditor extends HTMLElement {
       { name: "show_load", selector: { boolean: {} } },
       { name: "show_power", selector: { boolean: {} } },
       { name: "show_restart", selector: { boolean: {} } },
+      { name: "show_rename", selector: { boolean: {} } },
     ];
-    const d = Object.assign({ layout: "full", show_load: true, show_power: true, show_restart: false }, this._config);
+    const d = Object.assign({ layout: "full", show_load: true, show_power: true, show_restart: false, show_rename: true }, this._config);
     d.outlets = (d.outlets || WW_OUTLETS).map(String);
     this._form.data = d;
   }
