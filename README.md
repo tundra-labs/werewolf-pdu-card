@@ -3,6 +3,8 @@
 A card and a ready-made dashboard for the Werewolf Mini Rack PDU. They find your PDU by
 themselves: no entity IDs to look up or replace.
 
+![Werewolf PDU dashboard in Home Assistant](images/dashboard.png)
+
 - **Card** (`custom:werewolf-pdu-card`): outlets with the names you typed on the PDU, green when on /
   blue when off / red on a relay fault (like the lights on the front), live watts, lock badge and the
   total load bar. Tap an outlet to switch it, hold for details. Full or compact layout, pick which
